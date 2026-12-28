@@ -1,0 +1,14 @@
+# Data & model artifacts
+data/
+checkpoints/
+
+# Environment & virtualenvs
+.env
+.venv/
+
+# Python / OS artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.DS_Store

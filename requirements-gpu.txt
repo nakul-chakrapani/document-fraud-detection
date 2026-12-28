@@ -1,0 +1,14 @@
+# GPU / remote training & evaluation dependencies (RunPod / Lightning.ai / GCP L4)
+# Keep separate from requirements-local.txt (local CPU environment).
+torch>=2.5.0,<3.0.0
+torchvision>=0.20.0,<1.0.0
+transformers>=4.50.0
+accelerate>=1.0.0,<2.0.0
+scikit-learn>=1.5.0,<2.0.0
+albumentations>=2.0.0,<3.0.0
+pillow>=10.0.0
+tqdm>=4.66.0
+safetensors>=0.4.5
+pydantic>=2.0
+python-dotenv>=1.0.0
+numpy>=1.26.0

@@ -1,0 +1,94 @@
+{
+  "run_name": "hardened_flash_lite_limit15",
+  "predictor": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "timestamp_utc": "2026-12-27T03:39:11.417265+00:00",
+  "limit": 15,
+  "data_dir": "data",
+  "splits": {
+    "clean": {
+      "split_name": "clean",
+      "n_total": 15,
+      "n_valid": 15,
+      "n_errors": 0,
+      "schema_validity_rate": 100.0,
+      "false_positive_rate": 0.3333,
+      "recall_at_5pct_fpr": 0.4167,
+      "threshold_at_5pct_fpr": 0.98,
+      "roc_auc": 0.7222,
+      "tampered_f1": 0.5556,
+      "tampered_recall": 0.4167,
+      "tampered_precision": 0.8333,
+      "difficulty_detection_recall": {
+        "easy": 0.75,
+        "medium": 0.25,
+        "hard": 0.25
+      },
+      "difficulty_classification_recall": {
+        "easy": 0.5,
+        "medium": 0.25,
+        "hard": 0.25
+      },
+      "subtype_detection_recall": {
+        "arithmetic_mismatch": 0.6667,
+        "font_mismatch": 0.0,
+        "numeric_splice": 0.3333,
+        "ai_inpainting": 0.6667
+      },
+      "subtype_classification_recall": {
+        "arithmetic_mismatch": 0.6667,
+        "font_mismatch": 0.0,
+        "numeric_splice": 0.0,
+        "ai_inpainting": 0.6667
+      },
+      "mean_latency_ms": 1985.15,
+      "p95_latency_ms": 2763.91,
+      "total_cost_usd": 0.013541,
+      "estimated_cost_per_10k_usd": 9.03,
+      "total_input_tokens": 24855,
+      "total_output_tokens": 2434
+    },
+    "adversarial": {
+      "split_name": "adversarial",
+      "n_total": 15,
+      "n_valid": 15,
+      "n_errors": 0,
+      "schema_validity_rate": 100.0,
+      "false_positive_rate": 0.3333,
+      "recall_at_5pct_fpr": 0.0,
+      "threshold_at_5pct_fpr": 1.0,
+      "roc_auc": 0.5278,
+      "tampered_f1": 0.5556,
+      "tampered_recall": 0.4167,
+      "tampered_precision": 0.8333,
+      "difficulty_detection_recall": {
+        "easy": 0.5,
+        "medium": 0.5,
+        "hard": 0.25
+      },
+      "difficulty_classification_recall": {
+        "easy": 0.25,
+        "medium": 0.0,
+        "hard": 0.25
+      },
+      "subtype_detection_recall": {
+        "arithmetic_mismatch": 0.6667,
+        "font_mismatch": 0.0,
+        "numeric_splice": 0.6667,
+        "ai_inpainting": 0.3333
+      },
+      "subtype_classification_recall": {
+        "arithmetic_mismatch": 0.6667,
+        "font_mismatch": 0.0,
+        "numeric_splice": 0.0,
+        "ai_inpainting": 0.0
+      },
+      "mean_latency_ms": 1750.09,
+      "p95_latency_ms": 1974.64,
+      "total_cost_usd": 0.013779,
+      "estimated_cost_per_10k_usd": 9.19,
+      "total_input_tokens": 24855,
+      "total_output_tokens": 2529
+    }
+  }
+}

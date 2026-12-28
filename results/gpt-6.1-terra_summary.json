@@ -1,0 +1,94 @@
+{
+  "run_name": "gpt-6.1-terra",
+  "predictor": "openai",
+  "model": "gpt-6.1-terra",
+  "timestamp_utc": "2026-12-28T04:05:04.952704+00:00",
+  "limit": null,
+  "data_dir": "data",
+  "splits": {
+    "clean": {
+      "split_name": "clean",
+      "n_total": 150,
+      "n_valid": 150,
+      "n_errors": 0,
+      "schema_validity_rate": 100.0,
+      "false_positive_rate": 0.2,
+      "recall_at_5pct_fpr": 0.8333,
+      "threshold_at_5pct_fpr": 0.83,
+      "roc_auc": 0.9465,
+      "tampered_f1": 0.9032,
+      "tampered_recall": 0.9333,
+      "tampered_precision": 0.875,
+      "difficulty_detection_recall": {
+        "easy": 0.9615,
+        "medium": 0.9375,
+        "hard": 0.9062
+      },
+      "difficulty_classification_recall": {
+        "easy": 0.7692,
+        "medium": 0.9062,
+        "hard": 0.6875
+      },
+      "subtype_detection_recall": {
+        "arithmetic_mismatch": 1.0,
+        "font_mismatch": 0.7273,
+        "numeric_splice": 1.0,
+        "ai_inpainting": 1.0
+      },
+      "subtype_classification_recall": {
+        "arithmetic_mismatch": 1.0,
+        "font_mismatch": 0.7273,
+        "numeric_splice": 0.7273,
+        "ai_inpainting": 0.6957
+      },
+      "mean_latency_ms": 6847.0,
+      "p95_latency_ms": 14522.56,
+      "total_cost_usd": 0.611915,
+      "estimated_cost_per_10k_usd": 40.79,
+      "total_input_tokens": 318150,
+      "total_output_tokens": 58753
+    },
+    "adversarial": {
+      "split_name": "adversarial",
+      "n_total": 150,
+      "n_valid": 150,
+      "n_errors": 0,
+      "schema_validity_rate": 100.0,
+      "false_positive_rate": 0.15,
+      "recall_at_5pct_fpr": 0.5,
+      "threshold_at_5pct_fpr": 0.85,
+      "roc_auc": 0.8256,
+      "tampered_f1": 0.7059,
+      "tampered_recall": 0.6,
+      "tampered_precision": 0.8571,
+      "difficulty_detection_recall": {
+        "easy": 0.8846,
+        "medium": 0.5625,
+        "hard": 0.4062
+      },
+      "difficulty_classification_recall": {
+        "easy": 0.4615,
+        "medium": 0.4688,
+        "hard": 0.25
+      },
+      "subtype_detection_recall": {
+        "arithmetic_mismatch": 0.913,
+        "font_mismatch": 0.2273,
+        "numeric_splice": 0.5909,
+        "ai_inpainting": 0.6522
+      },
+      "subtype_classification_recall": {
+        "arithmetic_mismatch": 0.913,
+        "font_mismatch": 0.2273,
+        "numeric_splice": 0.3182,
+        "ai_inpainting": 0.087
+      },
+      "mean_latency_ms": 6069.55,
+      "p95_latency_ms": 11687.11,
+      "total_cost_usd": 0.581355,
+      "estimated_cost_per_10k_usd": 38.76,
+      "total_input_tokens": 318150,
+      "total_output_tokens": 52641
+    }
+  }
+}
