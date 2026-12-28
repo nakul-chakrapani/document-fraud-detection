@@ -1,0 +1,96 @@
+{
+  "run_name": "stage1_siglip2",
+  "predictor": "stage1",
+  "model": "stage1_siglip2",
+  "timestamp_utc": "2026-12-28T06:27:07.995968+00:00",
+  "limit": null,
+  "data_dir": "data",
+  "splits": {
+    "clean": {
+      "split_name": "clean",
+      "n_total": 150,
+      "n_valid": 150,
+      "n_errors": 0,
+      "schema_validity_rate": 100.0,
+      "false_positive_rate": 0.1,
+      "recall_at_5pct_fpr": 0.0778,
+      "threshold_at_5pct_fpr": 0.5409,
+      "roc_auc": 0.5469,
+      "tampered_f1": 0.1359,
+      "tampered_recall": 0.0778,
+      "tampered_precision": 0.5385,
+      "difficulty_detection_recall": {
+        "easy": 0.0769,
+        "medium": 0.0938,
+        "hard": 0.0625
+      },
+      "difficulty_classification_recall": {
+        "easy": 0.0385,
+        "medium": 0.0312,
+        "hard": 0.0312
+      },
+      "subtype_detection_recall": {
+        "arithmetic_mismatch": 0.0435,
+        "font_mismatch": 0.0,
+        "numeric_splice": 0.0909,
+        "ai_inpainting": 0.1739
+      },
+      "subtype_classification_recall": {
+        "arithmetic_mismatch": 0.0,
+        "font_mismatch": 0.0,
+        "numeric_splice": 0.0909,
+        "ai_inpainting": 0.0435
+      },
+      "mean_latency_ms": 33.95,
+      "p95_latency_ms": 34.95,
+      "total_cost_usd": 0.0,
+      "estimated_cost_per_10k_usd": 0.0,
+      "total_input_tokens": 0,
+      "total_output_tokens": 0,
+      "estimated_l4_compute_cost_per_10k_usd": 0.08
+    },
+    "adversarial": {
+      "split_name": "adversarial",
+      "n_total": 150,
+      "n_valid": 150,
+      "n_errors": 0,
+      "schema_validity_rate": 100.0,
+      "false_positive_rate": 0.1167,
+      "recall_at_5pct_fpr": 0.0667,
+      "threshold_at_5pct_fpr": 0.537,
+      "roc_auc": 0.4629,
+      "tampered_f1": 0.1346,
+      "tampered_recall": 0.0778,
+      "tampered_precision": 0.5,
+      "difficulty_detection_recall": {
+        "easy": 0.0769,
+        "medium": 0.0938,
+        "hard": 0.0625
+      },
+      "difficulty_classification_recall": {
+        "easy": 0.0,
+        "medium": 0.0312,
+        "hard": 0.0312
+      },
+      "subtype_detection_recall": {
+        "arithmetic_mismatch": 0.0435,
+        "font_mismatch": 0.0455,
+        "numeric_splice": 0.0909,
+        "ai_inpainting": 0.1304
+      },
+      "subtype_classification_recall": {
+        "arithmetic_mismatch": 0.0,
+        "font_mismatch": 0.0,
+        "numeric_splice": 0.0909,
+        "ai_inpainting": 0.0
+      },
+      "mean_latency_ms": 25.85,
+      "p95_latency_ms": 26.37,
+      "total_cost_usd": 0.0,
+      "estimated_cost_per_10k_usd": 0.0,
+      "total_input_tokens": 0,
+      "total_output_tokens": 0,
+      "estimated_l4_compute_cost_per_10k_usd": 0.06
+    }
+  }
+}

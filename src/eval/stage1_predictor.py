@@ -1,4 +1,4 @@
-"""Stage 1 SigLIP 2 predictor wrapper conforming to BasePredictor & ForgeryVerdict."""
+"""Stage 1 predictor wrapper (EfficientNet-B3 6-ch forensic or SigLIP 2) for evaluate.py."""
 
 from __future__ import annotations
 
@@ -17,13 +17,19 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.eval.predictors import BasePredictor, PredictionResult
 from src.schemas import ForgeryVerdict, TamperType
-from src.stage1.dataset import DEFAULT_MODEL_NAME, SUBTYPE_LABELS, load_image_processor
-from src.stage1.model import SigLIP2ForgeryClassifier
+from src.stage1.dataset import (
+    DEFAULT_EFFNET_SIZE,
+    DEFAULT_MODEL_NAME,
+    SUBTYPE_LABELS,
+    compute_forensic_6ch_tensor,
+    load_image_processor,
+)
+from src.stage1.model import build_stage1_model
 from src.stage1.train import select_device
 
 
 class Stage1Predictor(BasePredictor):
-    """Fast vision-only Stage 1 triage predictor using a fine-tuned SigLIP 2 checkpoint."""
+    """Fast vision-only Stage 1 triage predictor loading EfficientNet-B3 or SigLIP 2."""
 
     def __init__(
         self,
@@ -37,22 +43,28 @@ class Stage1Predictor(BasePredictor):
 
         self.device = select_device(device)
         self.use_bf16 = self.device.type == "cuda"
-        self.stage_used = "stage1_siglip2"
 
         ckpt = torch.load(self.checkpoint_path, map_location=self.device, weights_only=False)
         cfg_path = self.checkpoint_path.parent / "config.json"
         cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else ckpt.get("config", {})
 
+        self.backbone = str(cfg.get("backbone", "siglip2"))
         self.model_name = str(cfg.get("model_name", DEFAULT_MODEL_NAME))
         dropout = float(cfg.get("dropout", 0.2))
+        self.in_channels = int(cfg.get("in_channels", 6 if self.backbone == "efficientnet_b3" else 3))
+        raw_sz = cfg.get("image_size", list(DEFAULT_EFFNET_SIZE if self.backbone == "efficientnet_b3" else (512, 512)))
+        self.image_size = (int(raw_sz[0]), int(raw_sz[1]))
         self.subtype_labels: list[str] = list(cfg.get("subtype_labels", SUBTYPE_LABELS))
+        self.stage_used = f"stage1_{self.backbone}"
 
-        self.processor = load_image_processor(self.model_name)
-        self.model = SigLIP2ForgeryClassifier(
+        self.processor = load_image_processor(self.model_name) if self.backbone == "siglip2" else None
+        self.model = build_stage1_model(
+            backbone=self.backbone,
             model_name=self.model_name,
             num_subtypes=len(self.subtype_labels),
             dropout=dropout,
             pretrained=False,
+            in_channels=self.in_channels,
         ).to(self.device)
         self.model.load_state_dict(ckpt["model_state_dict"])
         self.model.eval()
@@ -78,10 +90,17 @@ class Stage1Predictor(BasePredictor):
 
         self._warmup()
 
+    def _preprocess(self, img: Image.Image) -> torch.Tensor:
+        if self.backbone == "efficientnet_b3":
+            return compute_forensic_6ch_tensor(img, target_hw=self.image_size).unsqueeze(0).to(self.device)
+        assert self.processor is not None
+        return self.processor(images=img, return_tensors="pt")["pixel_values"].to(self.device)
+
     @torch.inference_mode()
     def _warmup(self) -> None:
-        dummy = Image.new("RGB", (512, 512), color=(255, 255, 255))
-        pv = self.processor(images=dummy, return_tensors="pt")["pixel_values"].to(self.device)
+        dummy_h, dummy_w = self.image_size
+        dummy = Image.new("RGB", (dummy_w, dummy_h), color=(255, 255, 255))
+        pv = self._preprocess(dummy)
         with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
             _ = self.model(pv)
         if self.device.type == "cuda":
@@ -94,7 +113,7 @@ class Stage1Predictor(BasePredictor):
             with Image.open(image_path) as im:
                 img = im.convert("RGB")
 
-            pixel_values = self.processor(images=img, return_tensors="pt")["pixel_values"].to(self.device)
+            pixel_values = self._preprocess(img)
             with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
                 outputs = self.model(pixel_values)
 
@@ -117,7 +136,6 @@ class Stage1Predictor(BasePredictor):
             if p_tampered >= self.threshold:
                 verdict = "tampered"
                 confidence = p_tampered
-                # Pick highest-probability tampered subtype (exclude index 0 == "none").
                 tampered_indices = [i for i, lbl in enumerate(self.subtype_labels) if lbl != "none"]
                 best_sub_idx = max(tampered_indices, key=lambda i: sub_probs[i])
                 tamper_type: TamperType = self.subtype_labels[best_sub_idx]  # type: ignore[assignment]
@@ -135,7 +153,7 @@ class Stage1Predictor(BasePredictor):
             )[:2]
             top_str = ", ".join(f"{lbl}={prob:.3f}" for lbl, prob in top_pairs)
             explanation = (
-                f"Stage 1 SigLIP 2 triage: p_tampered={p_tampered:.4f} "
+                f"Stage 1 ({self.backbone}) triage: p_tampered={p_tampered:.4f} "
                 f"(threshold={self.threshold:.4f}, route={route}, band=[{self.t_low:.3f}, {self.t_high:.3f}]). "
                 f"Top subtypes: {top_str}."
             )

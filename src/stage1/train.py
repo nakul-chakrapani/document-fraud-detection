@@ -1,4 +1,4 @@
-"""Train Stage 1 SigLIP 2 vision-encoder triage classifier."""
+"""Train Stage 1 vision-only triage classifier (EfficientNet-B3 6-ch forensic or SigLIP 2)."""
 
 from __future__ import annotations
 
@@ -21,15 +21,17 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.stage1.dataset import (
+    DEFAULT_EFFNET_SIZE,
     DEFAULT_MODEL_NAME,
     SUBTYPE_LABELS,
+    SUBTYPE_TO_ID,
     DocumentForgeryDataset,
     load_image_processor,
     load_split_records,
     resolve_checkpoint_dir,
     resolve_data_dir,
 )
-from src.stage1.model import SigLIP2ForgeryClassifier
+from src.stage1.model import build_stage1_model
 
 
 def set_seed(seed: int) -> None:
@@ -50,6 +52,16 @@ def select_device(cli_device: Optional[str] = None) -> torch.device:
     return torch.device("cpu")
 
 
+def _binary_roc_metrics(y_true: np.ndarray, probs: np.ndarray) -> tuple[Optional[float], Optional[float]]:
+    if len(set(y_true.tolist())) != 2:
+        return None, None
+    auc = round(float(roc_auc_score(y_true, probs)), 4)
+    fpr_arr, tpr_arr, _ = roc_curve(y_true, probs)
+    valid = fpr_arr <= 0.05
+    rec5 = round(float(np.max(tpr_arr[valid])), 4) if np.any(valid) else 0.0
+    return auc, rec5
+
+
 def compute_val_metrics(
     y_true: np.ndarray,
     probs: np.ndarray,
@@ -57,34 +69,39 @@ def compute_val_metrics(
     subtype_pred: np.ndarray,
     avg_loss: float,
 ) -> dict[str, Optional[float]]:
-    metrics: dict[str, Optional[float]] = {
-        "val_loss": round(float(avg_loss), 5),
-        "val_roc_auc": None,
-        "val_recall_at_5pct_fpr": None,
-        "val_fpr_at_0_5": None,
-        "val_subtype_acc": round(float((subtype_true == subtype_pred).mean()), 4),
-    }
+    roc_auc, rec5 = _binary_roc_metrics(y_true, probs)
+
+    # Also compute visual-only metrics (authentic vs font/splice/inpainting, excluding arithmetic_mismatch)
+    arith_id = SUBTYPE_TO_ID["arithmetic_mismatch"]
+    vis_mask = subtype_true != arith_id
+    vis_auc, vis_rec5 = _binary_roc_metrics(y_true[vis_mask], probs[vis_mask]) if np.any(vis_mask) else (None, None)
 
     preds_05 = (probs >= 0.5).astype(int)
     neg_mask = y_true == 0
-    if int(neg_mask.sum()) > 0:
-        metrics["val_fpr_at_0_5"] = round(float(((preds_05 == 1) & neg_mask).sum() / neg_mask.sum()), 4)
+    fpr_05 = (
+        round(float(((preds_05 == 1) & neg_mask).sum() / neg_mask.sum()), 4)
+        if int(neg_mask.sum()) > 0
+        else None
+    )
 
-    if len(set(y_true.tolist())) == 2:
-        metrics["val_roc_auc"] = round(float(roc_auc_score(y_true, probs)), 4)
-        fpr_arr, tpr_arr, _ = roc_curve(y_true, probs)
-        valid = fpr_arr <= 0.05
-        if np.any(valid):
-            metrics["val_recall_at_5pct_fpr"] = round(float(np.max(tpr_arr[valid])), 4)
-        else:
-            metrics["val_recall_at_5pct_fpr"] = 0.0
+    return {
+        "val_loss": round(float(avg_loss), 5),
+        "val_roc_auc": roc_auc,
+        "val_recall_at_5pct_fpr": rec5,
+        "val_visual_roc_auc": vis_auc,
+        "val_visual_recall_at_5pct_fpr": vis_rec5,
+        "val_fpr_at_0_5": fpr_05,
+        "val_subtype_acc": round(float((subtype_true == subtype_pred).mean()), 4),
+    }
 
-    return metrics
 
-
-def _ranking_key(metrics: dict[str, Optional[float]]) -> tuple[float, float, float]:
-    rec5 = metrics.get("val_recall_at_5pct_fpr")
-    auc = metrics.get("val_roc_auc")
+def _ranking_key(metrics: dict[str, Optional[float]], visual_only: bool) -> tuple[float, float, float]:
+    if visual_only:
+        rec5 = metrics.get("val_visual_recall_at_5pct_fpr")
+        auc = metrics.get("val_visual_roc_auc")
+    else:
+        rec5 = metrics.get("val_recall_at_5pct_fpr")
+        auc = metrics.get("val_roc_auc")
     loss = metrics.get("val_loss")
     if rec5 is not None and auc is not None:
         return (rec5, auc, -(loss if loss is not None else 1e9))
@@ -92,7 +109,7 @@ def _ranking_key(metrics: dict[str, Optional[float]]) -> tuple[float, float, flo
 
 
 def build_optimizer_and_scheduler(
-    model: SigLIP2ForgeryClassifier,
+    model: nn.Module,
     backbone_lr: float,
     head_lr: float,
     weight_decay: float,
@@ -113,7 +130,7 @@ def build_optimizer_and_scheduler(
 
 def save_checkpoint(
     path: Path,
-    model: SigLIP2ForgeryClassifier,
+    model: nn.Module,
     optimizer: torch.optim.Optimizer,
     scheduler: torch.optim.lr_scheduler.LRScheduler,
     epoch: int,
@@ -136,7 +153,7 @@ def save_checkpoint(
 
 @torch.inference_mode()
 def evaluate_epoch(
-    model: SigLIP2ForgeryClassifier,
+    model: nn.Module,
     loader: DataLoader,
     device: torch.device,
     use_bf16: bool,
@@ -185,19 +202,30 @@ def evaluate_epoch(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train Stage 1 SigLIP 2 forgery triage classifier.")
-    parser.add_argument("--model-name", type=str, default=DEFAULT_MODEL_NAME)
+    parser = argparse.ArgumentParser(description="Train Stage 1 forgery triage classifier.")
+    parser.add_argument("--backbone", choices=["efficientnet_b3", "siglip2"], default="efficientnet_b3")
+    parser.add_argument("--model-name", type=str, default=DEFAULT_MODEL_NAME, help="HF name for SigLIP 2.")
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--output-dir", type=Path, default=None)
-    parser.add_argument("--epochs", type=int, default=12)
-    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--epochs", type=int, default=None)
+    parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--grad-accum-steps", type=int, default=None)
     parser.add_argument("--num-workers", type=int, default=4)
-    parser.add_argument("--backbone-lr", type=float, default=1e-5)
-    parser.add_argument("--head-lr", type=float, default=1e-4)
+    parser.add_argument("--backbone-lr", type=float, default=None)
+    parser.add_argument("--head-lr", type=float, default=None)
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--subtype-loss-weight", type=float, default=0.3)
-    parser.add_argument("--freeze-backbone-epochs", type=int, default=2)
+    parser.add_argument("--freeze-backbone-epochs", type=int, default=None)
     parser.add_argument("--dropout", type=float, default=0.2)
+    parser.add_argument("--image-height", type=int, default=DEFAULT_EFFNET_SIZE[0])
+    parser.add_argument("--image-width", type=int, default=DEFAULT_EFFNET_SIZE[1])
+    parser.add_argument("--aug-profile", choices=["mild", "standard", "none"], default=None)
+    parser.add_argument(
+        "--visual-only-train",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Exclude pixel-identical arithmetic_mismatch from train (default: True for efficientnet_b3).",
+    )
     parser.add_argument(
         "--pos-weight",
         type=str,
@@ -219,15 +247,41 @@ def main() -> None:
     args = parse_args()
     set_seed(args.seed)
 
+    if args.backbone == "efficientnet_b3":
+        epochs = 20 if args.epochs is None else args.epochs
+        batch_size = 8 if args.batch_size is None else args.batch_size
+        grad_accum_steps = 2 if args.grad_accum_steps is None else args.grad_accum_steps
+        backbone_lr = 2e-4 if args.backbone_lr is None else args.backbone_lr
+        head_lr = 1e-3 if args.head_lr is None else args.head_lr
+        freeze_epochs = 1 if args.freeze_backbone_epochs is None else args.freeze_backbone_epochs
+        aug_profile = "mild" if args.aug_profile is None else args.aug_profile
+        visual_only_train = True if args.visual_only_train is None else args.visual_only_train
+        base_subdir = "stage1_effnet_b3"
+        in_channels = 6
+        image_size = (args.image_height, args.image_width)
+    else:
+        epochs = 12 if args.epochs is None else args.epochs
+        batch_size = 16 if args.batch_size is None else args.batch_size
+        grad_accum_steps = 1 if args.grad_accum_steps is None else args.grad_accum_steps
+        backbone_lr = 1e-5 if args.backbone_lr is None else args.backbone_lr
+        head_lr = 1e-4 if args.head_lr is None else args.head_lr
+        freeze_epochs = 2 if args.freeze_backbone_epochs is None else args.freeze_backbone_epochs
+        aug_profile = "standard" if args.aug_profile is None else args.aug_profile
+        visual_only_train = False if args.visual_only_train is None else args.visual_only_train
+        base_subdir = "stage1_siglip2"
+        in_channels = 3
+        image_size = (512, 512)
+
     if args.smoke_test:
-        args.epochs = 1
-        args.batch_size = 2
+        epochs = 1
+        batch_size = 2
+        grad_accum_steps = 1
         args.num_workers = 0
-        default_subdir = "stage1_siglip2_smoke"
+        default_subdir = f"{base_subdir}_smoke"
         train_limit: Optional[int] = 4
         val_limit: Optional[int] = 4
     else:
-        default_subdir = "stage1_siglip2"
+        default_subdir = base_subdir
         train_limit = None
         val_limit = None
 
@@ -237,9 +291,13 @@ def main() -> None:
 
     device = select_device(args.device)
     use_bf16 = device.type == "cuda"
-    print(f"Stage 1 training device={device}, bf16_autocast={use_bf16}, seed={args.seed}")
+    print(
+        f"Stage 1 training backbone={args.backbone} device={device} bf16={use_bf16} "
+        f"visual_only_train={visual_only_train} aug={aug_profile} seed={args.seed}"
+    )
 
-    train_records = load_split_records(data_dir, split="train", limit=train_limit)
+    exclude_train = {"arithmetic_mismatch"} if visual_only_train else None
+    train_records = load_split_records(data_dir, split="train", limit=train_limit, exclude_subtypes=exclude_train)
     val_records = load_split_records(data_dir, split="val", limit=val_limit)
 
     n_pos = sum(1 for r in train_records if r.label == "tampered")
@@ -252,21 +310,26 @@ def main() -> None:
         pos_weight_val = float(args.pos_weight)
     print(
         f"Loaded train={len(train_records)} (neg={n_neg}, pos={n_pos}, pos_weight={pos_weight_val}) | "
-        f"val={len(val_records)}"
+        f"val={len(val_records)} | eff_batch={batch_size * grad_accum_steps}"
     )
 
-    processor = load_image_processor(args.model_name)
+    processor = load_image_processor(args.model_name) if args.backbone == "siglip2" else None
     train_ds = DocumentForgeryDataset(
         records=train_records,
         data_dir=data_dir,
         processor=processor,
+        backbone=args.backbone,
+        image_size=image_size,
         use_adversarial=False,
-        augment=True,
+        augment=(aug_profile != "none"),
+        aug_profile=aug_profile,
     )
     val_ds = DocumentForgeryDataset(
         records=val_records,
         data_dir=data_dir,
         processor=processor,
+        backbone=args.backbone,
+        image_size=image_size,
         use_adversarial=False,
         augment=False,
     )
@@ -274,24 +337,26 @@ def main() -> None:
     pin_memory = device.type == "cuda"
     train_loader = DataLoader(
         train_ds,
-        batch_size=args.batch_size,
+        batch_size=batch_size,
         shuffle=True,
         num_workers=args.num_workers,
         pin_memory=pin_memory,
     )
     val_loader = DataLoader(
         val_ds,
-        batch_size=args.batch_size,
+        batch_size=batch_size,
         shuffle=False,
         num_workers=args.num_workers,
         pin_memory=pin_memory,
     )
 
-    model = SigLIP2ForgeryClassifier(
+    model = build_stage1_model(
+        backbone=args.backbone,
         model_name=args.model_name,
         num_subtypes=len(SUBTYPE_LABELS),
         dropout=args.dropout,
         pretrained=True,
+        in_channels=in_channels,
     ).to(device)
 
     pos_weight_tensor = (
@@ -303,17 +368,23 @@ def main() -> None:
     ce_loss_fn = nn.CrossEntropyLoss()
 
     config: dict[str, Any] = {
-        "model_name": args.model_name,
+        "backbone": args.backbone,
+        "model_name": args.model_name if args.backbone == "siglip2" else "torchvision/efficientnet_b3",
+        "in_channels": in_channels,
+        "image_size": list(image_size),
         "subtype_labels": list(SUBTYPE_LABELS),
+        "visual_only_train": visual_only_train,
+        "aug_profile": aug_profile,
         "dropout": args.dropout,
-        "backbone_lr": args.backbone_lr,
-        "head_lr": args.head_lr,
+        "backbone_lr": backbone_lr,
+        "head_lr": head_lr,
         "weight_decay": args.weight_decay,
         "subtype_loss_weight": args.subtype_loss_weight,
-        "freeze_backbone_epochs": args.freeze_backbone_epochs,
+        "freeze_backbone_epochs": freeze_epochs,
         "pos_weight": round(pos_weight_val, 6) if pos_weight_val is not None else None,
-        "batch_size": args.batch_size,
-        "epochs": args.epochs,
+        "batch_size": batch_size,
+        "grad_accum_steps": grad_accum_steps,
+        "epochs": epochs,
         "seed": args.seed,
         "smoke_test": args.smoke_test,
     }
@@ -333,10 +404,10 @@ def main() -> None:
         best_key = tuple(float(x) for x in ckpt.get("best_key", [-1.0, -1.0, -1e9]))  # type: ignore[assignment]
         optimizer, scheduler = build_optimizer_and_scheduler(
             model=model,
-            backbone_lr=args.backbone_lr,
-            head_lr=args.head_lr,
+            backbone_lr=backbone_lr,
+            head_lr=head_lr,
             weight_decay=args.weight_decay,
-            remaining_epochs=max(1, args.epochs - start_epoch + 1),
+            remaining_epochs=max(1, epochs - start_epoch + 1),
         )
         if "optimizer_state_dict" in ckpt:
             optimizer.load_state_dict(ckpt["optimizer_state_dict"])
@@ -344,17 +415,17 @@ def main() -> None:
             scheduler.load_state_dict(ckpt["scheduler_state_dict"])
         print(f"Resumed from {args.resume} at epoch {start_epoch} (best_key={best_key})")
     else:
-        if args.freeze_backbone_epochs > 0:
+        if freeze_epochs > 0:
             model.freeze_backbone()
-            print(f"Freezing vision backbone for warmup epochs 1..{args.freeze_backbone_epochs}")
-            initial_sched_epochs = min(args.freeze_backbone_epochs, args.epochs)
+            print(f"Freezing backbone for warmup epochs 1..{freeze_epochs}")
+            initial_sched_epochs = min(freeze_epochs, epochs)
         else:
             model.unfreeze_backbone()
-            initial_sched_epochs = args.epochs
+            initial_sched_epochs = epochs
         optimizer, scheduler = build_optimizer_and_scheduler(
             model=model,
-            backbone_lr=args.backbone_lr,
-            head_lr=args.head_lr,
+            backbone_lr=backbone_lr,
+            head_lr=head_lr,
             weight_decay=args.weight_decay,
             remaining_epochs=initial_sched_epochs,
         )
@@ -363,28 +434,29 @@ def main() -> None:
     last_path = output_dir / "last.pt"
     config_path = output_dir / "config.json"
 
-    for epoch in range(start_epoch, args.epochs + 1):
-        if model.is_backbone_frozen() and epoch > args.freeze_backbone_epochs:
-            print(f"Epoch {epoch}: unfreezing vision backbone (backbone_lr={args.backbone_lr}, head_lr={args.head_lr})")
+    for epoch in range(start_epoch, epochs + 1):
+        if model.is_backbone_frozen() and epoch > freeze_epochs:
+            print(f"Epoch {epoch}: unfreezing backbone (backbone_lr={backbone_lr}, head_lr={head_lr})")
             model.unfreeze_backbone()
             optimizer, scheduler = build_optimizer_and_scheduler(
                 model=model,
-                backbone_lr=args.backbone_lr,
-                head_lr=args.head_lr,
+                backbone_lr=backbone_lr,
+                head_lr=head_lr,
                 weight_decay=args.weight_decay,
-                remaining_epochs=max(1, args.epochs - epoch + 1),
+                remaining_epochs=max(1, epochs - epoch + 1),
             )
 
         model.train()
         running_loss = 0.0
         n_seen = 0
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{args.epochs} [train]", unit="batch")
-        for pixel_values, binary_labels, subtype_labels, _doc_ids in pbar:
+        optimizer.zero_grad(set_to_none=True)
+        n_batches = len(train_loader)
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [train]", unit="batch")
+        for step, (pixel_values, binary_labels, subtype_labels, _doc_ids) in enumerate(pbar, start=1):
             pixel_values = pixel_values.to(device, non_blocking=True)
             binary_labels = binary_labels.to(device, non_blocking=True)
             subtype_labels = subtype_labels.to(device, non_blocking=True)
 
-            optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_bf16):
                 outputs = model(pixel_values)
                 loss_bin = bce_loss_fn(outputs["binary_logit"], binary_labels)
@@ -394,13 +466,16 @@ def main() -> None:
             if not torch.isfinite(loss):
                 raise RuntimeError(f"Non-finite loss detected at epoch {epoch}: {loss.item()}")
 
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-            optimizer.step()
+            (loss / grad_accum_steps).backward()
 
-            batch_size = int(binary_labels.size(0))
-            running_loss += float(loss.detach().cpu()) * batch_size
-            n_seen += batch_size
+            if step % grad_accum_steps == 0 or step == n_batches:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                optimizer.step()
+                optimizer.zero_grad(set_to_none=True)
+
+            bs = int(binary_labels.size(0))
+            running_loss += float(loss.detach().cpu()) * bs
+            n_seen += bs
             pbar.set_postfix(
                 loss=f"{loss.item():.4f}",
                 bin=f"{loss_bin.item():.4f}",
@@ -420,11 +495,11 @@ def main() -> None:
             subtype_loss_weight=args.subtype_loss_weight,
         )
         print(
-            f"Epoch {epoch}/{args.epochs} | train_loss={train_loss:.4f} | "
-            f"val_loss={val_metrics['val_loss']} | val_roc_auc={val_metrics['val_roc_auc']} | "
-            f"val_rec@5%fpr={val_metrics['val_recall_at_5pct_fpr']} | "
-            f"val_fpr@0.5={val_metrics['val_fpr_at_0_5']} | "
-            f"val_sub_acc={val_metrics['val_subtype_acc']}"
+            f"Epoch {epoch}/{epochs} | train_loss={train_loss:.4f} | "
+            f"val_loss={val_metrics['val_loss']} | "
+            f"vis_auc={val_metrics['val_visual_roc_auc']} | vis_rec@5%fpr={val_metrics['val_visual_recall_at_5pct_fpr']} | "
+            f"all_auc={val_metrics['val_roc_auc']} | all_rec@5%fpr={val_metrics['val_recall_at_5pct_fpr']} | "
+            f"sub_acc={val_metrics['val_subtype_acc']}"
         )
 
         save_checkpoint(
@@ -438,7 +513,7 @@ def main() -> None:
             config=config,
         )
 
-        cur_key = _ranking_key(val_metrics)
+        cur_key = _ranking_key(val_metrics, visual_only=visual_only_train)
         if cur_key > best_key:
             best_key = cur_key
             best_metrics = dict(val_metrics)

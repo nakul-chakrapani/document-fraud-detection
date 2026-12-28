@@ -40,7 +40,7 @@ DIFFICULTY_ORDER = ("easy", "medium", "hard")
 DEFAULT_MODELS: dict[str, str] = {
     "gemini": "gemini-4-hydrogen",
     "openai": "gpt-6-luna",
-    "stage1": "stage1_siglip2",
+    "stage1": "stage1_effnet_b3",
 }
 
 
@@ -219,7 +219,7 @@ def build_predictor(args: argparse.Namespace) -> BasePredictor:
     if args.predictor == "stage1":
         from src.eval.stage1_predictor import Stage1Predictor
 
-        ckpt_path = args.checkpoint or (REPO_ROOT / "checkpoints" / "stage1_siglip2" / "best.pt")
+        ckpt_path = args.checkpoint or (REPO_ROOT / "checkpoints" / "stage1_effnet_b3" / "best.pt")
         return Stage1Predictor(
             checkpoint_path=ckpt_path,
             thresholds_path=args.thresholds,
@@ -336,7 +336,10 @@ def main() -> None:
         raise ValueError("--workers must be >= 1.")
 
     if args.model is None:
-        args.model = DEFAULT_MODELS[args.predictor]
+        if args.predictor == "stage1" and args.checkpoint is not None:
+            args.model = args.checkpoint.expanduser().resolve().parent.name
+        else:
+            args.model = DEFAULT_MODELS[args.predictor]
 
     data_dir = resolve_data_dir(args.data_dir)
     results_dir = resolve_results_dir(args.results_dir)
