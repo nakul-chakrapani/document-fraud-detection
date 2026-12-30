@@ -41,6 +41,7 @@ DEFAULT_MODELS: dict[str, str] = {
     "gemini": "gemini-4-hydrogen",
     "openai": "gpt-6-luna",
     "stage1": "stage1_effnet_b3",
+    "stage2": "stage2_qwen3vl_lora",
 }
 
 
@@ -225,6 +226,14 @@ def build_predictor(args: argparse.Namespace) -> BasePredictor:
             thresholds_path=args.thresholds,
             device=args.device,
         )
+    if args.predictor == "stage2":
+        from src.eval.stage2_predictor import Stage2Predictor
+
+        ckpt_path = args.checkpoint or (REPO_ROOT / "checkpoints" / "stage2_qwen3vl_lora")
+        return Stage2Predictor(
+            checkpoint_path=ckpt_path,
+            base_model=args.base_model,
+        )
     raise ValueError(f"Unsupported provider: {args.predictor}")
 
 
@@ -243,7 +252,7 @@ def parse_args() -> argparse.Namespace:
         "--provider",
         "--predictor",
         dest="predictor",
-        choices=["gemini", "openai", "stage1"],
+        choices=["gemini", "openai", "stage1", "stage2"],
         default="gemini",
         help="Model provider backend to evaluate.",
     )
@@ -251,7 +260,7 @@ def parse_args() -> argparse.Namespace:
         "--model",
         type=str,
         default=None,
-        help="Model name (defaults: 'gemini-4-hydrogen', 'gpt-6-luna', or 'stage1_siglip2').",
+        help="Model name (defaults: 'gemini-4-hydrogen', 'gpt-6-luna', 'stage1_effnet_b3', 'stage2_qwen3vl_lora').",
     )
     parser.add_argument(
         "--splits",
@@ -325,6 +334,12 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Optional torch device override for Stage 1 (cuda/mps/cpu).",
     )
+    parser.add_argument(
+        "--base-model",
+        type=str,
+        default=None,
+        help="Optional base HF model override for Stage 2 Qwen3-VL.",
+    )
     return parser.parse_args()
 
 
@@ -338,6 +353,9 @@ def main() -> None:
     if args.model is None:
         if args.predictor == "stage1" and args.checkpoint is not None:
             args.model = args.checkpoint.expanduser().resolve().parent.name
+        elif args.predictor == "stage2" and args.checkpoint is not None:
+            resolved_ckpt = args.checkpoint.expanduser().resolve()
+            args.model = resolved_ckpt.name if resolved_ckpt.is_dir() else resolved_ckpt.parent.name
         else:
             args.model = DEFAULT_MODELS[args.predictor]
 

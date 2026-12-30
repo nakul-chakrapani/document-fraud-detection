@@ -222,9 +222,9 @@ def compute_metrics(
     p95_latency = float(np.percentile(lat_arr, 95))
     cost_per_10k = float((total_cost_usd / n_total) * 10_000.0)
 
-    is_stage1 = all(p.stage_used.startswith("stage1") for p in pred_by_id.values())
+    is_self_hosted = all(p.stage_used.startswith(("stage1", "stage2", "cascade")) for p in pred_by_id.values())
     l4_compute_per_10k: Optional[float] = None
-    if is_stage1:
+    if is_self_hosted:
         # L4 VM rate: $0.85/hr -> compute cost per 10,000 sequential docs at measured mean latency.
         l4_compute_per_10k = round((mean_latency / 1000.0 / 3600.0) * 0.85 * 10_000.0, 2)
 
